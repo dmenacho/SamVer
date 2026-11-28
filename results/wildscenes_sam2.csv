@@ -1,0 +1,17 @@
+class,IoU,accuracy
+bush,26.80,41.42
+dirt,77.69,89.95
+fence,2.95,3.36
+grass,66.68,79.87
+gravel,0.00,0.00
+log,14.44,21.63
+mud,3.05,5.89
+object,15.13,40.29
+other-terrain,0.00,0.00
+rock,4.52,15.97
+structure,61.94,69.37
+tree-foliage,89.26,95.40
+tree-trunk,41.54,52.72
+mIoU,31.08,
+mAcc,,39.68
+overall_accuracy,,87.93

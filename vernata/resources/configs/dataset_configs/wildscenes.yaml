@@ -1,0 +1,279 @@
+# WildScenes (opt3d split), geometry + color only (no 2D features).
+# Reads the same shards as wildscenes_sam3 but skips decoding point_features.
+wildscenes:
+  in_channels: "${in_channels: ${dataset_configs.wildscenes.constants.feat_keys}, ${dataset_configs.wildscenes.known_lengths}}"
+  has_segment: true
+  known_lengths:
+    coord: 3
+    color: 3
+    normal: 3
+  # WildScenes clouds are single scans in the sensor frame -> no temporal aggregation
+  combine:
+    num_samples: 1
+    stride: 1
+    dilation: 1
+  # Segmentation (13 opt3d benchmark classes, as in WildScenes/configs3d)
+  num_classes: 13
+  ignore_index: -1
+  class_name_map:
+    "-1": "Undefined"
+    "0": "bush"
+    "1": "dirt"
+    "2": "fence"
+    "3": "grass"
+    "4": "gravel"
+    "5": "log"
+    "6": "mud"
+    "7": "object"
+    "8": "other-terrain"
+    "9": "rock"
+    "10": "structure"
+    "11": "tree-foliage"
+    "12": "tree-trunk"
+  class_definitions: "${class_summaries: {}, ${dataset_configs.wildscenes.class_name_map}, ${dataset_configs.wildscenes.class_color_map}}"
+  class_color_map:
+    "-1": [0, 0, 0]
+    "0": [230, 25, 75]
+    "1": [60, 180, 75]
+    "2": [0, 128, 128]
+    "3": [128, 128, 128]
+    "4": [145, 30, 180]
+    "5": [128, 128, 0]
+    "6": [255, 225, 25]
+    "7": [250, 190, 190]
+    "8": [70, 240, 240]
+    "9": [170, 255, 195]
+    "10": [170, 110, 40]
+    "11": [210, 245, 60]
+    "12": [240, 50, 230]
+  constants:
+    # z up to 20 m (instead of 10 m) to keep the forest canopy
+    point_cloud_range: [-25, -25, -4, 25, 25, 20]
+    grid_size: 0.1
+    # max #points per view in AdjustableMultiViewGenerator (repo default 65536; lower fits 16GB V100)
+    max_view_size: 65536
+    feat_keys: ["coord", "color", "normal"]
+  misc:
+    shuffle_buffer_size: 50
+  metrics:
+    class_definitions: "${dataset_configs.wildscenes.class_definitions}"
+    max_distance: 40.0
+    interval: 3.0
+    ignore_index: "${dataset_configs.wildscenes.ignore_index}"
+  # Normals in the shards are already oriented towards the sensor (origin)
+  pre_combine_transform:
+    - type: SparseFeaturesToDense
+      sparse_feature_keys: [color]
+      dense_points_key: coord
+      index_key: has_color_index
+      fill_value: 0.0
+      dense_feature_keys: [color]
+  train:
+    type: dataset_type
+    split: "training"
+    data_root: data_root
+    transform:
+      - type: PointCut
+        point_cloud_range: ${dataset_configs.wildscenes.constants.point_cloud_range}
+        attributes_to_cut: ["color", "normal", "segment"]
+        indices_to_cut: ["has_color_index"]
+      - type: CenterShiftAboveGround
+      - type: CustomGridSample
+        grid_size: ${dataset_configs.wildscenes.constants.grid_size}
+        preference_key: "has_color_index"
+        split: "_fill"
+        extra_keys: []
+        hash_type: "fnv"
+        mode: "train"
+      - type: Copy
+        keys_dict:
+          coord: "origin_coord"
+      - type: AdjustableMultiViewGenerator
+        split: "_fill"
+        keep_original_view_keys: true
+        view_keys: ["coord", "origin_coord", "color", "normal", "segment"]
+        curriculum: ${curriculum}
+        grid_size: ${dataset_configs.wildscenes.constants.grid_size}
+        global_shared_transform:
+          - type: Copy
+            keys_dict:
+              color: "origin_color"
+          - type: RandomColorJitter
+            brightness: 0.4
+            contrast: 0.4
+            saturation: 0.2
+            hue: 0.02
+            p: 0.8
+          - type: ChromaticTranslation
+            p: 0.95
+            ratio: 0.05
+          - type: NormalizeColor
+          - type: ReplaceByMask
+            keys_dict:
+              color: "origin_color"
+            origin_value: 0.0
+            target_value: 0.0
+            consume_origin_key: true
+        full_transform:
+          - type: CenterShiftAboveGround
+          - type: NormalizeColor
+        global_transform:
+          - type: CenterShiftAboveGround
+          - type: RandomScale
+            scale: [0.9, 1.1]
+          - type: RandomRotate
+            angle: [-1, 1]
+            axis: "z"
+            center: [0, 0, 0]
+            p: 0.8
+          - type: RandomRotate
+            angle: [-0.015625, 0.015625]
+            axis: "x"
+            p: 0.8
+          - type: RandomRotate
+            angle: [-0.015625, 0.015625]
+            axis: "y"
+            p: 0.8
+          - type: RandomFlip
+            p: 0.5
+          - type: RandomJitter
+            sigma: 0.005
+            clip: 0.02
+          - type: ElasticDistortion
+            distortion_params: [[0.2, 0.4], [0.8, 1.6]]
+        local_transform:
+          - type: CenterShiftAboveGround
+          - type: RandomScale
+            scale: [0.9, 1.1]
+          - type: RandomRotate
+            angle: [-1, 1]
+            axis: "z"
+            center: [0, 0, 0]
+            p: 0.8
+          - type: RandomRotate
+            angle: [-0.015625, 0.015625]
+            axis: "x"
+            p: 0.8
+          - type: RandomRotate
+            angle: [-0.015625, 0.015625]
+            axis: "y"
+            p: 0.8
+          - type: RandomFlip
+            p: 0.5
+          - type: RandomJitter
+            sigma: 0.005
+            clip: 0.02
+          - type: ElasticDistortion
+            distortion_params: [[0.2, 0.4], [0.8, 1.6]]
+          - type: Copy
+            keys_dict:
+              color: "origin_color"
+          - type: RandomColorJitter
+            brightness: 0.4
+            contrast: 0.4
+            saturation: 0.2
+            hue: 0.02
+            p: 0.8
+          - type: ChromaticTranslation
+            p: 0.95
+            ratio: 0.05
+          - type: NormalizeColor
+          - type: ReplaceByMask
+            keys_dict:
+              color: "origin_color"
+            origin_value: 0.0
+            target_value: 0.0
+            consume_origin_key: true
+        max_size: ${dataset_configs.wildscenes.constants.max_view_size}
+      - type: ToTensor
+      - type: Update
+        keys_dict:
+          grid_size: ${dataset_configs.wildscenes.constants.grid_size}
+      - type: Collect
+        keys:
+          - "uid"
+          - "full_origin_coord"
+          - "full_coord"
+          - "full_color"
+          - "full_normal"
+          - "full_segment"
+          - "full_offset"
+          - "global_origin_coord"
+          - "global_coord"
+          - "global_color"
+          - "global_normal"
+          - "global_segment"
+          - "global_offset"
+          - "global_sparsity_mask"
+          - "local_origin_coord"
+          - "local_coord"
+          - "local_color"
+          - "local_normal"
+          - "local_segment"
+          - "local_offset"
+          - "grid_size"
+          - "name"
+          - "viewgen_scheduler_meta"
+        offset_keys_dict: {}
+        full_feat_keys: "${append_str: 'full_', ${dataset_configs.wildscenes.constants.feat_keys}}"
+        global_feat_keys: "${append_str: 'global_', ${dataset_configs.wildscenes.constants.feat_keys}}"
+        local_feat_keys: "${append_str: 'local_', ${dataset_configs.wildscenes.constants.feat_keys}}"
+    test_mode: false
+    ignore_index: ignore_index
+  train_log:
+    type: dataset_type
+    split: "train"
+    data_root: data_root
+    transform:
+      - type: Copy
+        keys_dict:
+          coord: "origin_coord"
+      - type: PointCut
+        point_cloud_range: ${dataset_configs.wildscenes.constants.point_cloud_range}
+        attributes_to_cut: ["color", "normal", "segment", "origin_coord"]
+        indices_to_cut: ["has_color_index"]
+      - type: CenterShiftAboveGround
+      - type: NormalizeColor
+      - type: CustomGridSample
+        grid_size: ${dataset_configs.wildscenes.constants.grid_size}
+        preference_key: "has_color_index"
+        split: "_fill"
+        extra_keys: []
+        hash_type: "fnv"
+        mode: "train"
+        return_inverse: true
+        return_grid_coord: true
+      - type: ToTensor
+      - type: Update
+        keys_dict:
+          grid_size: ${dataset_configs.wildscenes.constants.grid_size}
+      - type: Collect
+        keys:
+          - "uid"
+          - "origin_coord"
+          - "coord"
+          - "color"
+          - "normal"
+          - "segment"
+          - "grid_size"
+          - "name"
+          - "inverse"
+        offset_keys_dict:
+          offset: coord
+        feat_keys: ${dataset_configs.wildscenes.constants.feat_keys}
+    test_mode: false
+    ignore_index: ignore_index
+  val:
+    type: dataset_type
+    split: "validation"
+    data_root: data_root
+    transform: ${dataset_configs.wildscenes.train.transform}
+    test_mode: false
+    ignore_index: ignore_index
+  val_log:
+    type: dataset_type
+    split: "val"
+    data_root: data_root
+    transform: ${dataset_configs.wildscenes.train_log.transform}
+    test_mode: false
+    ignore_index: ignore_index
