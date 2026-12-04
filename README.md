@@ -20,8 +20,11 @@ SamVer/
 │   └── probe.sh              stage 2: linear probe (frozen backbone + linear layer)
 ├── evaluation/               everything to test
 │   ├── make_test_data.py     make the small test-data folder (the one on Drive)
-│   ├── evaluate.sh           run a probe checkpoint on the test data (1 GPU)
+│   ├── evaluate.sh           run a probe checkpoint on the test data (1 GPU); SAVE_PREDS=1 saves per-point predictions
+│   ├── make_subset.py        smaller copy of a test-data folder (for Colab)
 │   └── compute_metrics.py    per-class IoU / accuracy, mIoU, mAcc, overall accuracy
+├── analysis/                 region vs boundary analysis + pictures (see analysis/README.md)
+├── SamVer_Colab.ipynb        Colab notebook: evaluation + analysis + pictures of all 4 checkpoints
 ├── results/                  our per-class results (CSV, one file per experiment)
 ├── vernata/                  Vernata code, reduced to what the scripts above use
 │   ├── source/               model, data loading, training loop, metrics
@@ -68,12 +71,12 @@ CUDA_HOME=$CONDA_PREFIX TORCH_CUDA_ARCH_LIST="7.0" CPATH=$CONDA_PREFIX/targets/x
 
 ## Test a checkpoint (for the visualization / analysis group)
 
-1. Download from Drive the `checkpoints/probe/` file you want and the matching `test_data/` folder.
+1. Download from Drive the `checkpoints/prober/` file you want and the matching `test_data/` folder.
 2. Run (one GPU):
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 NAME=ws_sam3 bash evaluation/evaluate.sh wildscenes    <drive>/checkpoints/probe/wildscenes_sam3_probe.ckpt    <drive>/test_data/wildscenes_test
-CUDA_VISIBLE_DEVICES=0 NAME=sk_sam3 bash evaluation/evaluate.sh semantickitti <drive>/checkpoints/probe/semantickitti_sam3_probe.ckpt <drive>/test_data/semantickitti_seq08
+CUDA_VISIBLE_DEVICES=0 NAME=ws_sam3 bash evaluation/evaluate.sh wildscenes    <drive>/checkpoints/prober/wildscenes_sam3_probe.ckpt    <drive>/test_data/WildScenes
+CUDA_VISIBLE_DEVICES=0 NAME=sk_sam3 bash evaluation/evaluate.sh semantickitti <drive>/checkpoints/prober/semantickitti_sam3_probe.ckpt <drive>/test_data/Semantickitti
 ```
 
 3. Results go to `outputs/eval/<NAME>/per_class.csv`:
@@ -94,7 +97,8 @@ and **overall accuracy** is correct points / all labelled points. Points labelle
 
 A probe checkpoint (~440 MB) contains the whole model (frozen backbone + linear head), so nothing else is needed.
 
-The `CheckpointTest.ipynb` file is supposed to test the checkpoints. The environment was set up in Google Collab but without Collab Pro there is not enough runtime to execute the entire file. It is supposed to calculate the mAcc and mIoU for each of the SAM2/SAM3 and Semantickitti and Wildscenes dataset.
+`SamVer_Colab.ipynb` runs the 4 evaluations, the analysis and the pictures on a free Colab T4 (on a subset of the
+test scans; see the notebook). The older `CheckpointTest.ipynb` file is supposed to test the checkpoints. The environment was set up in Google Collab but without Collab Pro there is not enough runtime to execute the entire file. It is supposed to calculate the mAcc and mIoU for each of the SAM2/SAM3 and Semantickitti and Wildscenes dataset.
 
 ## Train from scratch
 
@@ -148,7 +152,7 @@ Linear probe, frozen backbone. WildScenes: test split (2061 scans, 13 classes). 
 ```
 SamVer_drive/                                       ~19 GB in total (only ~10 GB needed to test)
 ├── checkpoints/
-│   ├── probe/                                      needed to TEST (one per experiment, ~440 MB each)
+│   ├── prober/                                     needed to TEST (one per experiment, ~440 MB each)
 │   │   ├── wildscenes_sam3_probe.ckpt              -> 31.27 mIoU
 │   │   ├── wildscenes_sam2_probe.ckpt              -> 31.08 mIoU
 │   │   ├── semantickitti_sam3_probe.ckpt           -> 46.40 mIoU
@@ -156,8 +160,8 @@ SamVer_drive/                                       ~19 GB in total (only ~10 GB
 │   └── ssl/                                        only to re-train a probe (~2.1 GB each)
 │       └── {wildscenes,semantickitti}_{sam3,sam2}_ssl.ckpt
 └── test_data/                                      needed to TEST (made with evaluation/make_test_data.py)
-    ├── wildscenes_test/                            2061 scans, 2.9 GB
-    └── semantickitti_seq08/                        4071 scans, 5.9 GB
+    ├── WildScenes/                                 2061 scans, 2.9 GB
+    └── Semantickitti/                              4071 scans, 5.9 GB
 ```
 
 The test data has no SAM features, so the same folder is used for the SAM3 and the SAM2 checkpoints.

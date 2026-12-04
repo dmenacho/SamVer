@@ -367,8 +367,13 @@ class StageResourceManager:
         if rank_zero_only.rank != 0:
             wandb_kwargs_dict["mode"] = "disabled"
 
+        # Newer wandb versions removed the start_method setting (pydantic "extra inputs are not permitted")
+        try:
+            wandb_settings = wandb.Settings(start_method="thread")
+        except Exception:
+            wandb_settings = wandb.Settings()
         wandb_logger = WandbLogger(
-            settings=wandb.Settings(start_method="thread"),
+            settings=wandb_settings,
             **wandb_kwargs_dict,
         )
 

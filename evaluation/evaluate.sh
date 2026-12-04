@@ -7,6 +7,9 @@
 #   test_data_root   = folder whose val/ holds the scans to evaluate (see README: "Test data")
 #
 # Optional env: NAME, OUT_ROOT (default SamVer/outputs/eval)
+#               SAVE_PREDS=1   also save per-point predictions to $OUT_ROOT/preds/$NAME/<scan>.npz
+#               PRED_EVERY=N   with SAVE_PREDS, keep only every N-th scan (default 1 = all)
+#               BATCH (default 4), WORKERS (default 3): lower BATCH if the GPU runs out of memory
 # Output: $OUT_ROOT/$NAME/<time>/metrics.csv  and  $OUT_ROOT/$NAME/per_class.csv
 # Metrics are logged under "val/..." because Lightning runs the validation loop, but they are computed
 # on every scan of test_data_root (the full test split).
@@ -15,6 +18,10 @@ SAMVER="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_ROOT="${OUT_ROOT:-$SAMVER/outputs/eval}"
 NAME="${NAME:-eval-$DATASET}"
 K=stage_configs.downstream.kwargs
+if [ "${SAVE_PREDS:-0}" = "1" ]; then
+  export SAMVER_PRED_DIR="$OUT_ROOT/preds/$NAME" SAMVER_PRED_EVERY="${PRED_EVERY:-1}"
+  echo "Saving per-point predictions to $SAMVER_PRED_DIR (every ${PRED_EVERY:-1} scan)"
+fi
 
 cd "$SAMVER/vernata" || exit 1
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
@@ -39,8 +46,8 @@ python source/main.py \
   $K.dataset.$DATASET.data_root="$DATA_ROOT" \
   $K.trainer.devices=1 \
   $K.trainer.strategy=auto \
-  $K.dataloader.batch_size=4 \
-  $K.dataloader.num_workers=3 \
+  $K.dataloader.batch_size="${BATCH:-4}" \
+  $K.dataloader.num_workers="${WORKERS:-3}" \
   $K.callbacks._registry_name_="['training_progress', 'milestones_print']" \
   $K.logging.wandb.mode=disabled \
   logging.wandb.entity=null \

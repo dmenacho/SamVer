@@ -907,6 +907,57 @@ class VernataInference(pl.LightningModule, EnforceOverrides):
 
         return mapped_probs, mapped_segment
 
+    @torch.no_grad()
+    def _maybe_save_predictions(
+        self,
+        logits: torch.Tensor,
+        labels: torch.Tensor,
+        origin_coord: torch.Tensor,
+        offset: torch.Tensor,
+    ) -> None:
+        """SamVer: save per-point predictions of the evaluated scans (for visualization / analysis).
+
+        Off unless the environment variable SAMVER_PRED_DIR is set (evaluation/evaluate.sh sets it
+        when you pass SAVE_PREDS=1). SAMVER_PRED_EVERY=N keeps only every N-th scan (default 1 = all).
+        One file per scan: <SAMVER_PRED_DIR>/<uid>.npz with
+            coord (N,3) float32  sensor-frame xyz, the points the metrics are computed on
+            label (N,)  int16    ground truth (-1 = unlabelled)
+            pred  (N,)  int16    argmax of the linear head
+            conf  (N,)  float16  softmax probability of the predicted class
+        """
+        import os
+
+        import numpy as np
+
+        out_dir = os.environ.get("SAMVER_PRED_DIR")
+        if not out_dir or self.trainer.sanity_checking:
+            return
+        every = max(1, int(os.environ.get("SAMVER_PRED_EVERY", "1")))
+        os.makedirs(out_dir, exist_ok=True)
+        counter = getattr(self, "_pred_scan_counter", 0)
+
+        probs = torch.softmax(logits.float(), dim=-1)
+        conf, pred = probs.max(dim=-1)
+        uids = getattr(self, "_pred_uids", None)
+        ends = offset.tolist()
+        if uids is None or len(uids) != len(ends):
+            uids = [None] * len(ends)
+        start = 0
+        for end, uid in zip(ends, uids):
+            if counter % every == 0:
+                name = uid if uid is not None else f"scan_{counter:06d}"
+                name = str(name).replace("/", "_")
+                np.savez_compressed(
+                    os.path.join(out_dir, f"{name}.npz"),
+                    coord=origin_coord[start:end].float().cpu().numpy(),
+                    label=labels[start:end].cpu().numpy().astype(np.int16),
+                    pred=pred[start:end].cpu().numpy().astype(np.int16),
+                    conf=conf[start:end].cpu().numpy().astype(np.float16),
+                )
+            counter += 1
+            start = end
+        self._pred_scan_counter = counter
+
     def _compute_segmentation_metrics(
         self,
         features_for_matching: torch.Tensor,
@@ -937,6 +988,8 @@ class VernataInference(pl.LightningModule, EnforceOverrides):
         if inverse is not None:
             logits = logits[inverse]
         labels = segment_for_matching
+        if split == "val":
+            self._maybe_save_predictions(logits, labels, origin_coord, offset)
         # --- 2. Calculate Loss using MultiLoss ---
         log_dict_prefix = f"{split}/seg/{dataset_name}/{upcast_level}/{head_type}"
         loss, log_dict = self.seg_losses(
@@ -1096,6 +1149,8 @@ class VernataInference(pl.LightningModule, EnforceOverrides):
             )
             point = to_point_output["point_for_prediction"]
             inverse = batch["inverse"]
+            # Scan ids, used only by _maybe_save_predictions (SAMVER_PRED_DIR)
+            self._pred_uids = batch.get("uid")
             segment_for_metrics = point.origin_segment
             origin_coord_for_metrics = point.origin_coord
             batch_for_metrics = point.batch[inverse]
