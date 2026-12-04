@@ -94,6 +94,8 @@ and **overall accuracy** is correct points / all labelled points. Points labelle
 
 A probe checkpoint (~440 MB) contains the whole model (frozen backbone + linear head), so nothing else is needed.
 
+The `CheckpointTest.ipynb` file is supposed to test the checkpoints. The environment was set up in Google Collab but without Collab Pro there is not enough runtime to execute the entire file. It is supposed to calculate the mAcc and mIoU for each of the SAM2/SAM3 and Semantickitti and Wildscenes dataset.
+
 ## Train from scratch
 
 The lab shards are in `/mnt/ws-frb/projects/arc_proj_142/selfdriving/`
