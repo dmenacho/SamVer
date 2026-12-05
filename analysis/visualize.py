@@ -2,16 +2,18 @@
 
 Usage:
   python analysis/visualize.py <wildscenes|semantickitti> <out_dir> NAME=PRED_DIR [NAME=PRED_DIR ...]
-      [--scans a.npz b.npz ...] [--auto 6] [--radius 0.3] [--max-points 40000]
+      [--scans a.npz b.npz ...] [--auto 6] [--radius 0.3] [--max-points 40000] [--crop 30] [--azim 225]
 Example:
   python analysis/visualize.py semantickitti outputs/vis/sk SAM2=outputs/eval/preds/sk_sam2 SAM3=outputs/eval/preds/sk_sam3
 
 Without --scans, picks --auto scans (default 6): the ones where the models disagree most, the ones with
 the lowest and the highest accuracy, so you get interesting cases and not random ones (see scan_ranking.csv).
 
-For every chosen scan it writes:
-  <scan>_bev.png   top-down view: ground truth | each model | each model's errors | where models disagree
-  <scan>.html      interactive 3D view (open in a browser or show in Colab); buttons switch the colouring
+For every chosen scan it writes (isometric views; --azim/--elev change the angle, --crop the area):
+  <scan>_pred.png    ground truth | each model's prediction; legend = the classes in this scan's ground truth
+  <scan>_errors.png  each model's errors (red) | direct comparison of the last model against the first
+                     (blue = improved, red = worse, dark grey = both wrong, light grey = both right)
+  <scan>.html        interactive 3D view (open in a browser or show in Colab); dropdown switches the colouring
 """
 
 import argparse
@@ -25,6 +27,8 @@ from analyze_boundaries import dist_to_other_label  # noqa: E402
 from classes import CLASSES, COLORS, color_array  # noqa: E402
 
 RIGHT, WRONG, UNLAB = (0.8, 0.8, 0.8), (0.9, 0.05, 0.05), (0.55, 0.55, 0.55)
+# comparison of the last model against the first one (e.g. SAM3 against SAM2)
+IMPROVED, WORSE, BOTH_WRONG, BOTH_RIGHT = (0.1, 0.4, 0.9), (0.9, 0.05, 0.05), (0.3, 0.3, 0.3), (0.85, 0.85, 0.85)
 
 
 def load(models, scan):
@@ -67,8 +71,21 @@ def pick(rows, k):
     return chosen
 
 
+def comparison_colors(lab, pred_a, pred_b):
+    """Colour per point: is model b better or worse than model a here?"""
+    ra, rb = pred_a == lab, pred_b == lab
+    c = np.tile(np.array(BOTH_RIGHT), (len(lab), 1))
+    c[~ra & rb] = IMPROVED
+    c[ra & ~rb] = WORSE
+    c[~ra & ~rb] = BOTH_WRONG
+    # drawing priority: improved / worse on top, then both wrong, then both right
+    rank = np.where(ra != rb, 2, np.where(~ra & ~rb, 1, 0))
+    return c, rank, {"improved": int((~ra & rb).sum()), "worse": int((ra & ~rb).sum()),
+               "both wrong": int((~ra & ~rb).sum()), "both right": int((ra & rb).sum())}
+
+
 def layers(dataset, data, names, radius):
-    """Colourings to show: name -> (N,3) colours in 0..1."""
+    """Colourings for the interactive 3D view: name -> (N,3) colours in 0..1."""
     ref = data[names[0]]
     lab = ref["label"].astype(np.int64)
     unl = lab < 0
@@ -78,16 +95,12 @@ def layers(dataset, data, names, radius):
     for m in names:
         c = np.where((data[m]["pred"] == lab)[:, None], RIGHT, WRONG)
         c[unl] = UNLAB
-        out[f"{m} errors (red)"] = c
+        out[f"{m} errors (red = wrong)"] = c
     if len(names) >= 2:
         a, b = names[0], names[-1]
-        ra, rb = data[a]["pred"] == lab, data[b]["pred"] == lab
-        c = np.tile(np.array(RIGHT), (len(lab), 1))
-        c[ra & ~rb] = (0.12, 0.47, 0.71)  # only a right
-        c[~ra & rb] = (1.0, 0.5, 0.05)  # only b right
-        c[~ra & ~rb] = (0.85, 0.1, 0.1)  # both wrong
+        c, _, _ = comparison_colors(lab, data[a]["pred"], data[b]["pred"])
         c[unl] = UNLAB
-        out[f"{a} vs {b}: blue={a} only right, orange={b} only right, red=both wrong, grey=both right"] = c
+        out[f"{b} vs {a}: blue = {b} improved, red = {b} worse, dark grey = both wrong"] = c
     # boundary points (ground truth), for reference
     keep = ~unl
     d = np.full(len(lab), np.inf, np.float32)
@@ -99,41 +112,101 @@ def layers(dataset, data, names, radius):
     return out
 
 
-def legend_handles(dataset, labels_present):
+# ------------------------------------------------------------------ isometric pictures
+def isometric(coord, azim_deg, elev_deg):
+    """Orthographic projection seen from azimuth/elevation (isometric for elevation 35.26 deg).
+    Returns screen u, v and the depth towards the camera (larger = nearer)."""
+    a, e = np.radians(azim_deg), np.radians(elev_deg)
+    p = coord - np.median(coord, axis=0)
+    right = np.array([-np.sin(a), np.cos(a), 0.0])
+    up = np.array([-np.sin(e) * np.cos(a), -np.sin(e) * np.sin(a), np.cos(e)])
+    toward_camera = np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)])
+    return p @ right, p @ up, p @ toward_camera
+
+
+def draw(ax, u, v, depth, col, highlight=None, size=1.0):
+    """Painter's algorithm: far points first; highlighted points (errors) on top of everything."""
+    key = depth if highlight is None else depth + highlight * 1e6
+    o = np.argsort(key, kind="stable")
+    ax.scatter(u[o], v[o], c=col[o], s=size, linewidths=0, rasterized=True)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
+def patch(color, label):
     from matplotlib.patches import Patch
 
-    return [Patch(color=np.array(COLORS[dataset][c]) / 255, label=CLASSES[dataset][c]) for c in labels_present]
+    return Patch(facecolor=color, edgecolor="none", label=label)
 
 
-def bev_png(path, dataset, coord, lays, title, max_points, rng):
+def scan_pictures(base, dataset, data, names, title, args, rng):
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    idx = rng.permutation(len(coord))[:max_points]
-    idx = idx[np.argsort(coord[idx, 2])]  # draw low points first, so the top is visible
-    keys = [k for k in lays if not k.startswith("boundary")]
-    ncol = min(3, len(keys))
-    nrow = int(np.ceil(len(keys) / ncol))
-    fig, axes = plt.subplots(nrow, ncol, figsize=(5.2 * ncol, 5.4 * nrow + 0.8), squeeze=False, layout="constrained")
-    size = float(np.clip(4e4 / len(idx), 0.3, 2.0))
-    for ax, k in zip(axes.flat, keys):
-        col = lays[k][idx]
-        # in error / agreement maps, draw the highlighted (non-grey) points last so they stay visible
-        order = np.arange(len(idx))
-        if "error" in k or " vs " in k:
-            highlighted = np.any(np.abs(col - np.array(RIGHT)) > 1e-3, axis=1)
-            order = np.argsort(highlighted, kind="stable")  # grey first, highlighted last
-        ax.scatter(coord[idx[order], 0], coord[idx[order], 1], c=col[order], s=size, linewidths=0)
-        ax.set_title(k.replace(": ", "\n"), fontsize=8 if " vs " in k else 9)
-        ax.set_aspect("equal")
-        ax.set_xticks([])
-        ax.set_yticks([])
-        ax.set_facecolor("white")
-    for ax in list(axes.flat)[len(keys):]:
-        ax.axis("off")
-    return fig, axes
+    ref = data[names[0]]
+    lab = ref["label"].astype(np.int64)
+    sel = lab >= 0  # unlabelled points are not evaluated, so they are not drawn
+    if args.crop > 0:
+        sel &= np.all(np.abs(ref["coord"][:, :2]) <= args.crop, axis=1)
+    idx = np.flatnonzero(sel)
+    idx = idx[rng.permutation(len(idx))[: args.max_points * 2]]
+    coord, lab = ref["coord"][idx], lab[idx]
+    preds = {m: data[m]["pred"][idx].astype(np.int64) for m in names}
+    u, v, depth = isometric(coord, args.azim, args.elev)
+    size = float(np.clip(8e4 / max(len(idx), 1), 0.4, 3.0))
+    crop_txt = f", within {args.crop:g} m of the sensor" if args.crop > 0 else ""
+    note = f"isometric view{crop_txt}; unlabelled points not shown"
+    panel = 5.0
+    aspect = float(np.clip(np.ptp(v) / max(np.ptp(u), 1e-6), 0.3, 1.5))  # height / width of the view
+    height = panel * aspect
+
+    # Figure 1: ground truth and predictions, legend = classes in this scan's ground truth
+    n = 1 + len(names)
+    fig, axes = plt.subplots(1, n, figsize=(panel * n, height + 1.3), layout="constrained", squeeze=False)
+    axes = axes[0]
+    draw(axes[0], u, v, depth, color_array(dataset, lab), size=size)
+    axes[0].set_title("ground truth", fontsize=11)
+    for ax, m in zip(axes[1:], names):
+        acc = 100 * (preds[m] == lab).mean()
+        draw(ax, u, v, depth, color_array(dataset, preds[m]), size=size)
+        ax.set_title(f"{m} prediction (acc in view {acc:.1f}%)", fontsize=11)
+    present = np.unique(lab)
+    fig.legend(handles=[patch(np.array(COLORS[dataset][c]) / 255, CLASSES[dataset][c]) for c in present],
+               loc="outside lower center", ncol=min(len(present), 10), fontsize=9, frameon=False)
+    fig.suptitle(f"{title}\n{note}", fontsize=11)
+    fig.savefig(base + "_pred.png", dpi=130)
+    plt.close(fig)
+
+    # Figure 2: errors of each model + direct comparison (last model vs first), each with its own legend
+    compare = len(names) >= 2
+    n = len(names) + int(compare)
+    fig, axes = plt.subplots(1, n, figsize=(panel * n, height + 1.6), layout="constrained", squeeze=False)
+    axes = axes[0]
+    for ax, m in zip(axes, names):
+        wrong = preds[m] != lab
+        col = np.where(wrong[:, None], WRONG, RIGHT)
+        draw(ax, u, v, depth, col, highlight=wrong, size=size)
+        ax.set_title(f"{m} errors ({100 * wrong.mean():.1f}% of points in view wrong)", fontsize=11)
+        ax.legend(handles=[patch(RIGHT, "correct"), patch(WRONG, "wrong")], loc="upper center",
+                  bbox_to_anchor=(0.5, 0.0), ncol=2, fontsize=9, frameon=False)
+    if compare:
+        a, b = names[0], names[-1]
+        col, rank, cnt = comparison_colors(lab, preds[a], preds[b])
+        ax = axes[-1]
+        draw(ax, u, v, depth, col, highlight=rank, size=size)
+        tot = max(len(lab), 1)
+        ax.set_title(f"{b} vs {a}: net {100 * (cnt['improved'] - cnt['worse']) / tot:+.1f}% of points", fontsize=11)
+        ax.legend(handles=[
+            patch(IMPROVED, f"improved: {b} right, {a} wrong ({100 * cnt['improved'] / tot:.1f}%)"),
+            patch(WORSE, f"worse: {b} wrong, {a} right ({100 * cnt['worse'] / tot:.1f}%)"),
+            patch(BOTH_WRONG, f"both wrong ({100 * cnt['both wrong'] / tot:.1f}%)"),
+            patch(BOTH_RIGHT, f"both right ({100 * cnt['both right'] / tot:.1f}%)"),
+        ], loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=2, fontsize=9, frameon=False)
+    fig.suptitle(f"{title}\n{note}", fontsize=11)
+    fig.savefig(base + "_errors.png", dpi=130)
+    plt.close(fig)
 
 
 def html_3d(path, coord, lays, title, max_points, rng):
@@ -167,6 +240,10 @@ def main():
     ap.add_argument("--radius", type=float, default=0.3)
     ap.add_argument("--max-points", type=int, default=40000)
     ap.add_argument("--no-html", action="store_true")
+    ap.add_argument("--azim", type=float, default=225.0, help="view direction in degrees (225: from behind-left)")
+    ap.add_argument("--elev", type=float, default=35.26, help="35.26 = isometric")
+    ap.add_argument("--crop", type=float, default=30.0, help="only draw points within this many m (x and y) "
+                    "of the sensor in the pictures; 0 = whole scan")
     args = ap.parse_args()
 
     models = dict(m.split("=", 1) for m in args.models)
@@ -191,23 +268,12 @@ def main():
         lab = data[names[0]]["label"]
         keep = lab >= 0
         accs = ", ".join(f"{m} acc {100 * (data[m]['pred'][keep] == lab[keep]).mean():.1f}%" for m in names)
-        title = f"{scan[:-4]}  ({accs})"
-        lays = layers(args.dataset, data, names, args.radius)
+        title = f"{scan[:-4]}  (whole scan: {accs})"
         base = os.path.join(args.out_dir, scan[:-4])
-
-        fig, axes = bev_png(base + "_bev.png", args.dataset, coord, lays, title, args.max_points * 2, rng)
-        present = sorted(set(np.unique(lab[keep]).tolist())
-                         | {int(c) for m in names for c in np.unique(data[m]["pred"])})
-        fig.legend(handles=legend_handles(args.dataset, present), loc="outside lower center",
-                   ncol=min(10, len(present)), fontsize=8, frameon=False)
-        fig.suptitle(title, fontsize=11)
-        fig.savefig(base + "_bev.png", dpi=130)
-        import matplotlib.pyplot as plt
-
-        plt.close(fig)
+        scan_pictures(base, args.dataset, data, names, title, args, rng)
         if not args.no_html:
-            html_3d(base + ".html", coord, lays, title, args.max_points, rng)
-        print("wrote", base + "_bev.png", "" if args.no_html else "and .html")
+            html_3d(base + ".html", coord, layers(args.dataset, data, names, args.radius), title, args.max_points, rng)
+        print("wrote", base + "_pred.png,", base + "_errors.png", "" if args.no_html else "and .html")
 
 
 if __name__ == "__main__":

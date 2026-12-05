@@ -29,5 +29,11 @@ the same way as the main evaluation. Outputs: `summary.csv`, `per_class_region.c
 python analysis/visualize.py semantickitti outputs/vis/sk SAM2=outputs/eval/preds/sk_sam2 SAM3=outputs/eval/preds/sk_sam3 --auto 6
 ```
 Picks the scans where the models disagree most, plus the worst and best scan (`scan_ranking.csv` lists all),
-and writes `<scan>_bev.png` (top-down: ground truth, predictions, error maps, who is right) and `<scan>.html`
-(interactive 3D, dropdown to switch the colouring). Choose scans with `--scans a.npz b.npz`.
+and writes, as isometric views:
+- `<scan>_pred.png`: ground truth and each model's prediction; the legend lists only the classes in that scan's ground truth
+- `<scan>_errors.png`: each model's errors (red), plus a direct comparison of the last model against the first,
+  with its own legend: blue = improved, red = worse, dark grey = both wrong, light grey = both right
+- `<scan>.html`: interactive 3D view, dropdown to switch the colouring
+
+Options: `--scans a.npz b.npz`, `--crop 30` (only points within 30 m of the sensor; 0 = whole scan),
+`--azim 225` / `--elev 35.26` (view direction; 35.26 is isometric).
