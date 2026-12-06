@@ -6,13 +6,14 @@ Current code: 3D self-supervised pre-training with [Vernata](https://github.com/
 The pre-trained 3D backbone (Point Transformer V3) is then evaluated with a **linear probe** on
 **WildScenes** and **SemanticKITTI**.
 
-This repository keeps only the code needed to **train** and to **test**. Data preprocessing (making the shards
-with SAM features) is not included.
+This repository contains the code needed to **train** and **test**. Data preprocessing (generating the shards
+with SAM features) is maintained in the [`Prepro3D`](https://github.com/dmenacho/Prepro3D) submodule.
 
 ## Folder layout
 
 ```
 SamVer/
+├── Prepro3D/                 submodule: offline data preprocessing (making shards with SAM features)
 ├── training/                 everything to train
 │   ├── prepare_data.py       make the training data folder (links + equal val shards)
 │   ├── ssl.sh                stage 1: self-supervised pre-training
@@ -33,15 +34,16 @@ SamVer/
 ## How the code is used
 
 ```
-lab shards ──prepare_data.py──► data folder ──ssl.sh──► SSL checkpoint ──probe.sh──► probe checkpoint
-                                                                                         │
-lab shards ──make_test_data.py──► test-data folder ─────────────────────── evaluate.sh ◄─┘
-                                                                                         │
-                                                                      metrics.csv ──compute_metrics.py──► per_class.csv
+raw datasets ──Prepro3D/──► lab shards ──prepare_data.py──► data folder ──ssl.sh──► SSL checkpoint ──probe.sh──► probe checkpoint
+                                                                                                                      │
+                            lab shards ──make_test_data.py──► test-data folder ─────────────────────── evaluate.sh ◄─┘
+                                                                                                                      │
+                                                                                                   metrics.csv ──compute_metrics.py──► per_class.csv
 ```
 
 | Step | Script | Input | Output | GPUs | Time (V100) |
 |---|---|---|---|---|---|
+| – | `Prepro3D/` (submodule) | raw datasets | lab shards with SAM features | – | see `Prepro3D/README.md` |
 | 0. Data | `training/prepare_data.py` | lab shards | data folder | – | ~10 min |
 | 1. Pre-training | `training/run_supervised.sh` (calls `ssl.sh`) | data folder | SSL checkpoint every 500 steps | 8 | WildScenes ~28 h, KITTI ~45 h |
 | 2. Linear probe | `training/probe.sh` | SSL checkpoint + data folder | probe checkpoint every 2000 steps | 2 | ~5–6 h |
@@ -50,6 +52,15 @@ lab shards ──make_test_data.py──► test-data folder ──────�
 SAM3 or SAM2 is chosen **only by the data folder** you pass; code and settings are the same.
 
 ## Install
+
+Clone the repository with `--recurse-submodules` to include `Prepro3D`:
+
+```bash
+git clone --recurse-submodules https://github.com/dmenacho/SamVer.git
+cd SamVer
+```
+
+*(If you already cloned without `--recurse-submodules`, run `git submodule update --init --recursive`.)*
 
 Tested on 8x V100 16 GB, CUDA 12.4, Python 3.12.
 
@@ -98,7 +109,7 @@ The `CheckpointTest.ipynb` file is supposed to test the checkpoints. The environ
 
 ## Train from scratch
 
-The lab shards are in `/mnt/ws-frb/projects/arc_proj_142/selfdriving/`
+To generate shards from raw datasets, see [`Prepro3D/`](https://github.com/dmenacho/Prepro3D). Pre-computed lab shards are in `/mnt/ws-frb/projects/arc_proj_142/selfdriving/`
 (`wildscenes_{sam3,sam2}_anyup_s0.5`, `semantickitti_{sam3,sam2}_anyup_s1.0`). Example for SemanticKITTI + SAM3:
 
 ```bash
@@ -168,6 +179,6 @@ The test data has no SAM features, so the same folder is used for the SAM3 and t
 - V100 support: attention without flash-attn (PyTorch SDPA), optional activation checkpointing, and an option to
   keep the memory bank in CPU RAM in fp16 (`sk_queue_cpu_offload`, `sk_queue_dtype`).
 - Local `metrics.csv` logging (no Weights & Biases needed), resume with `RESUME_CKPT`.
-- Removed: Waymo / GrandTour / TartanGround loaders and configs, LoftUp/DINO feature extraction, preprocessing scripts.
+- Removed: Waymo / GrandTour / TartanGround loaders and configs, LoftUp/DINO feature extraction; offline SAM feature preprocessing lives in the `Prepro3D` submodule.
 
 License: MIT (see `LICENSE`, from Vernata). Pointcept code under `vernata/source/third_party/pointcept` keeps its own license.
